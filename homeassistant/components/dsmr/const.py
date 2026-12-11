@@ -51,7 +51,7 @@ DSMR_VERSIONS = {
 ENCRYPTED_DSMR_VERSIONS = {"MSn", "SAGEMCOM_T210_D_R"}
 
 # Versions whose telegrams carry no equipment identifier.
-DSMR_VERSIONS_WITHOUT_EQUIPMENT_ID = {"5S", "SAGEMCOM_T210_D_R"}
+DSMR_VERSIONS_WITHOUT_EQUIPMENT_ID = {"5S", "ISKRA_IE", "SAGEMCOM_T210_D_R"}
 
 DSMR_PROTOCOL = "dsmr_protocol"
 RFXTRX_DSMR_PROTOCOL = "rfxtrx_dsmr_protocol"
