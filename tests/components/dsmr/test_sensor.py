@@ -360,7 +360,10 @@ async def test_additional_profiles_publish_tariff_sensor(
     state = hass.states.get("sensor.electricity_meter_energy_consumption_tarif_1")
     assert state is not None
     assert state.state == "123.456"
-    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.ENERGY
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.ENERGY
+    )
     assert (
         state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
         == UnitOfEnergy.KILO_WATT_HOUR
