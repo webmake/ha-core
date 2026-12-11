@@ -38,8 +38,11 @@ DSMR_VERSIONS = {
     "5B": "DSMR 5B (Belgium, Fluvius)",
     "5L": "DSMR 5L (Luxembourg, unencrypted)",
     "5S": "DSMR 5S (Sweden)",
+    "5SWISS": "DSMR 5 (Switzerland)",
+    "ISKRA_IE": "Iskra IE",
     "Q3D": "Q3D (Austria)",
     "5EONHU": "DSMR 5 (E.ON Hungary)",
+    "4+": "DSMR 4+",
     "4": "DSMR 4",
     "2.2": "DSMR 2.2",
 }
