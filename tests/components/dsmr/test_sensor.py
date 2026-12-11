@@ -322,6 +322,55 @@ async def test_zero_total_increasing_values(
     )
 
 
+@pytest.mark.parametrize("version", ["4+", "5SWISS", "ISKRA_IE"])
+async def test_additional_profiles_publish_tariff_sensor(
+    hass: HomeAssistant,
+    dsmr_connection_fixture: tuple[MagicMock, MagicMock, MagicMock],
+    version: str,
+) -> None:
+    """Test additional DSMR profiles publish their supported tariff sensor."""
+    (connection_factory, _transport, _protocol) = dsmr_connection_fixture
+    entry = MockConfigEntry(
+        domain="dsmr",
+        unique_id="/dev/ttyUSB0",
+        data={
+            "port": "/dev/ttyUSB0",
+            "dsmr_version": version,
+            "serial_id": "1234",
+        },
+        options={"time_between_update": 0},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    telegram = Telegram()
+    telegram.add(
+        ELECTRICITY_USED_TARIFF_1,
+        CosemObject(
+            (0, 0),
+            [{"value": Decimal("123.456"), "unit": UnitOfEnergy.KILO_WATT_HOUR}],
+        ),
+        "ELECTRICITY_USED_TARIFF_1",
+    )
+    telegram_callback = connection_factory.call_args_list[0][0][2]
+    telegram_callback(telegram)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.electricity_meter_energy_consumption_tarif_1")
+    assert state is not None
+    assert state.state == "123.456"
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.ENERGY
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfEnergy.KILO_WATT_HOUR
+    )
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.TOTAL_INCREASING
+    )
+
+
 async def test_setup_only_energy(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
