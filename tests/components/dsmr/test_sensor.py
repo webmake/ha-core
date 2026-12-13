@@ -2037,66 +2037,6 @@ async def test_belgian_history_sensor_integration(
     assert state.attributes["monthly_peaks"] == []
 
 
-def test_eso_lt_sensor_mappings() -> None:
-    """Test ESO LT energy, power, voltage, current and tariff sensor mappings."""
-    telegram = Telegram()
-    telegram.add(
-        ELECTRICITY_IMPORTED_TOTAL,
-        CosemObject(
-            (1, 0),
-            [{"value": Decimal(7926), "unit": "kWh"}],
-        ),
-        "ELECTRICITY_IMPORTED_TOTAL",
-    )
-    telegram.add(
-        CURRENT_ELECTRICITY_USAGE,
-        CosemObject(
-            (1, 0),
-            [{"value": Decimal("0.145"), "unit": "kW"}],
-        ),
-        "CURRENT_ELECTRICITY_USAGE",
-    )
-    telegram.add(
-        INSTANTANEOUS_VOLTAGE_L1,
-        CosemObject(
-            (1, 0),
-            [{"value": Decimal("243.0"), "unit": "V"}],
-        ),
-        "INSTANTANEOUS_VOLTAGE_L1",
-    )
-    telegram.add(
-        INSTANTANEOUS_CURRENT_L1,
-        CosemObject(
-            (1, 0),
-            [{"value": Decimal(1), "unit": "A"}],
-        ),
-        "INSTANTANEOUS_CURRENT_L1",
-    )
-    telegram.add(
-        ELECTRICITY_DELIVERED_TARIFF_4,
-        CosemObject(
-            (1, 0),
-            [{"value": Decimal(0), "unit": "kWh"}],
-        ),
-        "ELECTRICITY_DELIVERED_TARIFF_4",
-    )
-
-    descriptions = {description.obis_reference: description for description in SENSORS}
-    for obis_name in (
-        "ELECTRICITY_IMPORTED_TOTAL",
-        "CURRENT_ELECTRICITY_USAGE",
-        "INSTANTANEOUS_VOLTAGE_L1",
-        "INSTANTANEOUS_CURRENT_L1",
-        "ELECTRICITY_DELIVERED_TARIFF_4",
-    ):
-        description = descriptions[obis_name]
-        assert is_supported_description(telegram, description, "5ESOLT")
-        assert (
-            device_class_and_uom(telegram, description)[1]
-            == getattr(telegram, obis_name).unit
-        )
-
-
 async def test_eso_lt_meter(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
@@ -2188,6 +2128,16 @@ async def test_eso_lt_meter(
             ),
             obis_name,
         )
+    for obis_reference, obis_name, value, unit in (
+        (CURRENT_ELECTRICITY_USAGE, "CURRENT_ELECTRICITY_USAGE", "0.145", "kW"),
+        (INSTANTANEOUS_VOLTAGE_L1, "INSTANTANEOUS_VOLTAGE_L1", "243.0", "V"),
+        (INSTANTANEOUS_CURRENT_L1, "INSTANTANEOUS_CURRENT_L1", "1", "A"),
+    ):
+        telegram.add(
+            obis_reference,
+            CosemObject((1, 0), [{"value": Decimal(value), "unit": unit}]),
+            obis_name,
+        )
 
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
@@ -2212,6 +2162,49 @@ async def test_eso_lt_meter(
         )
         is None
     )
+
+    # Diagnostic entities are disabled by default; enable them to verify the
+    # published Home Assistant state and its device class and unit.
+    diagnostic_states = (
+        ("instantaneous_voltage_l1", "243.0", "voltage", "V"),
+        ("instantaneous_current_l1", "1", "current", "A"),
+    )
+    for entity_key, _value, _device_class, _unit in diagnostic_states:
+        entity_id = entity_registry.async_get_entity_id(
+            "sensor", "dsmr", f"1234_{entity_key}"
+        )
+        assert entity_id is not None
+        entity_registry.async_update_entity(entity_id, disabled_by=None)
+
+    telegram_callback(telegram)
+    await hass.async_block_till_done()
+
+    expected_attributes = {
+        "electricity_imported_total": ("energy", "kWh", "total_increasing"),
+        "electricity_exported_total": ("energy", "kWh", "total_increasing"),
+        "electricity_used_tariff_1": ("energy", "kWh", "total_increasing"),
+        "electricity_used_tariff_2": ("energy", "kWh", "total_increasing"),
+        "electricity_used_tariff_3": ("energy", "kWh", "total_increasing"),
+        "electricity_used_tariff_4": ("energy", "kWh", "total_increasing"),
+        "electricity_delivered_tariff_1": ("energy", "kWh", "total_increasing"),
+        "electricity_delivered_tariff_2": ("energy", "kWh", "total_increasing"),
+        "electricity_delivered_tariff_3": ("energy", "kWh", "total_increasing"),
+        "electricity_delivered_tariff_4": ("energy", "kWh", "total_increasing"),
+        "current_electricity_usage": ("power", "kW", "measurement"),
+        "instantaneous_voltage_l1": ("voltage", "V", "measurement"),
+        "instantaneous_current_l1": ("current", "A", "measurement"),
+    }
+    for entity_key, (device_class, unit, state_class) in expected_attributes.items():
+        entity_id = entity_registry.async_get_entity_id(
+            "sensor", "dsmr", f"1234_{entity_key}"
+        )
+        assert entity_id is not None
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.attributes["device_class"] == device_class
+        assert state.attributes["unit_of_measurement"] == unit
+        assert state.attributes["state_class"] == state_class
+
 
 def test_parse_eso_lt_telegram() -> None:
     """Test parsing a representative Lithuanian ESO telegram."""
