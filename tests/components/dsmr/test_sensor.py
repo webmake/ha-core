@@ -49,8 +49,6 @@ from homeassistant.components.dsmr.sensor import (
     SENSORS_MBUS_DEVICE_TYPE,
     DSMRBelgiumDemandHistory,
     DSMREntity,
-    device_class_and_uom,
-    is_supported_description,
 )
 from homeassistant.components.sensor import (
     DATA_COMPONENT as SENSOR_DATA_COMPONENT,
