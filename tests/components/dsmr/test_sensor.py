@@ -2174,8 +2174,22 @@ async def test_eso_lt_meter(
         assert entity_id is not None
         entity_registry.async_update_entity(entity_id, disabled_by=None)
 
+    # Reload so the newly enabled diagnostic entities are added to the platform.
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    telegram_callback = connection_factory.call_args_list[-1][0][2]
     telegram_callback(telegram)
     await hass.async_block_till_done()
+
+    for entity_key, value, _device_class, _unit in diagnostic_states:
+        entity_id = entity_registry.async_get_entity_id(
+            "sensor", "dsmr", f"1234_{entity_key}"
+        )
+        assert entity_id is not None
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert Decimal(state.state) == Decimal(value)
 
     expected_attributes = {
         "electricity_imported_total": ("energy", "kWh", "total_increasing"),
