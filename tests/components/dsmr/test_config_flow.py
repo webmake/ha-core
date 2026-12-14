@@ -233,10 +233,10 @@ async def test_setup_network_rfxtrx(
                 "port": "/dev/ttyUSB1234",
                 "dsmr_version": "ISKRA_IE",
                 "protocol": "dsmr_protocol",
-                "serial_id": "12345678",
-                "serial_id_gas": "123456789",
+                "serial_id": None,
+                "serial_id_gas": None,
             },
-            "12345678",
+            None,
         ),
     ],
 )
