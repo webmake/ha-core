@@ -216,6 +216,28 @@ async def test_setup_network_rfxtrx(
             },
             "12345678",
         ),
+        (
+            "5SWISS",
+            {
+                "port": "/dev/ttyUSB1234",
+                "dsmr_version": "5SWISS",
+                "protocol": "dsmr_protocol",
+                "serial_id": "12345678",
+                "serial_id_gas": None,
+            },
+            "12345678",
+        ),
+        (
+            "ISKRA_IE",
+            {
+                "port": "/dev/ttyUSB1234",
+                "dsmr_version": "ISKRA_IE",
+                "protocol": "dsmr_protocol",
+                "serial_id": "12345678",
+                "serial_id_gas": "123456789",
+            },
+            "12345678",
+        ),
     ],
 )
 async def test_setup_serial(

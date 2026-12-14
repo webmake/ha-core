@@ -2229,3 +2229,40 @@ def test_parse_eso_lt_telegram() -> None:
     assert telegram.CURRENT_ELECTRICITY_USAGE.value == Decimal("0.145")
     assert telegram.INSTANTANEOUS_VOLTAGE_L1.value == Decimal("243.0")
     assert telegram.INSTANTANEOUS_CURRENT_L1.value == 1
+
+
+def test_swiss_and_iskra_sensor_support() -> None:
+    """Test that only the objects exposed by each parser profile are enabled."""
+    sensors = {sensor.key: sensor for sensor in SENSORS}
+
+    for key in (
+        "electricity_active_tariff",
+        "electricity_used_tariff_1",
+        "electricity_used_tariff_2",
+        "electricity_delivered_tariff_1",
+        "electricity_delivered_tariff_2",
+    ):
+        versions = sensors[key].dsmr_versions
+        assert versions is not None
+        assert {"5SWISS", "ISKRA_IE"} <= versions
+
+    for key in ("electricity_imported_total", "electricity_exported_total"):
+        versions = sensors[key].dsmr_versions
+        assert versions is not None
+        assert "5SWISS" in versions
+        assert "ISKRA_IE" not in versions
+
+    for key in (
+        "short_power_failure_count",
+        "long_power_failure_count",
+        "voltage_sag_l1_count",
+        "voltage_sag_l2_count",
+        "voltage_sag_l3_count",
+        "voltage_swell_l1_count",
+        "voltage_swell_l2_count",
+        "voltage_swell_l3_count",
+    ):
+        versions = sensors[key].dsmr_versions
+        assert versions is not None
+        assert "5SWISS" in versions
+        assert "ISKRA_IE" not in versions
