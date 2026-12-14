@@ -114,6 +114,27 @@ async def test_setup_network_rfxtrx(
     assert result["result"].unique_id == "12345678"
 
 
+async def test_setup_iskra_silent_port(hass: HomeAssistant) -> None:
+    """Test that an Iskra meter without a received telegram is rejected."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    validate_connect = AsyncMock(return_value=True)
+
+    with patch(
+        "homeassistant.components.dsmr.config_flow.DSMRConnection.validate_connect",
+        new=validate_connect,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {"port": com_port().device, "dsmr_version": "ISKRA_IE"},
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "cannot_communicate"}
+    assert validate_connect.await_count == 2
+
+
 @pytest.mark.parametrize(
     ("version", "entry_data", "expected_unique_id"),
     [
