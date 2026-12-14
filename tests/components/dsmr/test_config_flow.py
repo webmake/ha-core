@@ -124,14 +124,21 @@ async def test_setup_iskra_silent_port(
     ],
 ) -> None:
     """Test that an Iskra meter without a received telegram is rejected."""
-    (_connection_factory, _transport, protocol) = (
+    (connection_factory, transport, protocol) = (
         dsmr_connection_send_validate_fixture
     )
-    (_rfxtrx_connection_factory, _rfxtrx_transport, rfxtrx_protocol) = (
+    (rfxtrx_connection_factory, _rfxtrx_transport, rfxtrx_protocol) = (
         rfxtrx_dsmr_connection_send_validate_fixture
     )
     protocol.telegram = {}
     rfxtrx_protocol.telegram = {}
+
+    async def return_empty_telegram(*_args: Any, **_kwargs: Any) -> tuple[
+        MagicMock, MagicMock
+    ]:
+        return transport, protocol
+
+    connection_factory.side_effect = return_empty_telegram
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
@@ -151,6 +158,8 @@ async def test_setup_iskra_silent_port(
         ),
     }
     rfxtrx_protocol.telegram = protocol.telegram
+    connection_factory.reset_mock()
+    rfxtrx_connection_factory.reset_mock()
     with patch("homeassistant.components.dsmr.async_setup_entry", return_value=None):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"],
