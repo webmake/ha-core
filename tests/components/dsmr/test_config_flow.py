@@ -5,6 +5,8 @@ from typing import Any
 from unittest.mock import DEFAULT, AsyncMock, MagicMock, patch
 
 from dsmr_parser.exceptions import DecryptionError
+from dsmr_parser.obis_references import P1_MESSAGE_TIMESTAMP
+from dsmr_parser.objects import CosemObject
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_value
 from serialx.common import UnknownUriScheme
@@ -14,6 +16,7 @@ from homeassistant.components.dsmr.config_flow import (
     CannotCommunicate,
     CannotConnect,
     InvalidKey,
+    _validate_dsmr_connection,
 )
 from homeassistant.components.dsmr.const import DOMAIN
 from homeassistant.components.usb import SerialDevice
@@ -112,6 +115,83 @@ async def test_setup_network_rfxtrx(
     assert result["title"] == "socket://10.10.0.1:1234"
     assert result["data"] == {**entry_data, **SERIAL_DATA}
     assert result["result"].unique_id == "12345678"
+
+
+async def test_setup_iskra_silent_port(
+    hass: HomeAssistant,
+    dsmr_connection_send_validate_fixture: tuple[MagicMock, MagicMock, MagicMock],
+    rfxtrx_dsmr_connection_send_validate_fixture: tuple[
+        MagicMock, MagicMock, MagicMock
+    ],
+) -> None:
+    """Test that an Iskra meter without a received telegram is rejected."""
+    (connection_factory, transport, protocol) = dsmr_connection_send_validate_fixture
+    (rfxtrx_connection_factory, _rfxtrx_transport, rfxtrx_protocol) = (
+        rfxtrx_dsmr_connection_send_validate_fixture
+    )
+    protocol.telegram = {}
+    rfxtrx_protocol.telegram = {}
+
+    async def return_empty_telegram(
+        *_args: Any, **_kwargs: Any
+    ) -> tuple[MagicMock, MagicMock]:
+        return transport, protocol
+
+    connection_factory.side_effect = return_empty_telegram
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {"port": com_port().device, "dsmr_version": "ISKRA_IE"},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "cannot_communicate"}
+
+    # A subsequent valid telegram should allow the same flow to complete.
+    protocol.telegram = {
+        P1_MESSAGE_TIMESTAMP: CosemObject(
+            P1_MESSAGE_TIMESTAMP, [{"value": "12345678", "unit": ""}]
+        ),
+    }
+    rfxtrx_protocol.telegram = protocol.telegram
+    connection_factory.reset_mock()
+    rfxtrx_connection_factory.reset_mock()
+    with patch("homeassistant.components.dsmr.async_setup_entry", return_value=None):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {"port": com_port().device, "dsmr_version": "ISKRA_IE"},
+        )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"]["serial_id"] is None
+
+
+@pytest.mark.parametrize("version", ["5S", "SAGEMCOM_T210_D_R"])
+async def test_setup_silent_port_requires_telegram_for_legacy_profiles(
+    hass: HomeAssistant,
+    dsmr_connection_send_validate_fixture: tuple[MagicMock, MagicMock, MagicMock],
+    version: str,
+) -> None:
+    """Test that legacy profiles reject a connection without a telegram."""
+    (connection_factory, transport, protocol) = dsmr_connection_send_validate_fixture
+    protocol.telegram = {}
+
+    async def return_empty_telegram(
+        *_args: Any, **_kwargs: Any
+    ) -> tuple[MagicMock, MagicMock]:
+        return transport, protocol
+
+    connection_factory.side_effect = return_empty_telegram
+
+    with pytest.raises(CannotCommunicate):
+        await _validate_dsmr_connection(
+            hass,
+            {"port": com_port().device, "dsmr_version": version},
+            "dsmr_protocol",
+        )
 
 
 @pytest.mark.parametrize(
@@ -215,6 +295,28 @@ async def test_setup_network_rfxtrx(
                 "serial_id_gas": None,
             },
             "12345678",
+        ),
+        (
+            "5SWISS",
+            {
+                "port": "/dev/ttyUSB1234",
+                "dsmr_version": "5SWISS",
+                "protocol": "dsmr_protocol",
+                "serial_id": "12345678",
+                "serial_id_gas": None,
+            },
+            "12345678",
+        ),
+        (
+            "ISKRA_IE",
+            {
+                "port": "/dev/ttyUSB1234",
+                "dsmr_version": "ISKRA_IE",
+                "protocol": "dsmr_protocol",
+                "serial_id": None,
+                "serial_id_gas": None,
+            },
+            None,
         ),
     ],
 )
