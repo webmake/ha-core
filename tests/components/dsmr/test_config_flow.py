@@ -116,14 +116,16 @@ async def test_setup_network_rfxtrx(
     assert result["result"].unique_id == "12345678"
 
 
-async def test_setup_iskra_silent_port(
+@pytest.mark.parametrize("version", ["5S", "ISKRA_IE"])
+async def test_setup_silent_port_unencrypted(
     hass: HomeAssistant,
     dsmr_connection_send_validate_fixture: tuple[MagicMock, MagicMock, MagicMock],
     rfxtrx_dsmr_connection_send_validate_fixture: tuple[
         MagicMock, MagicMock, MagicMock
     ],
+    version: str,
 ) -> None:
-    """Test that an Iskra meter without a received telegram is rejected."""
+    """Test an unencrypted meter without a received telegram is rejected."""
     (connection_factory, transport, protocol) = dsmr_connection_send_validate_fixture
     (rfxtrx_connection_factory, _rfxtrx_transport, rfxtrx_protocol) = (
         rfxtrx_dsmr_connection_send_validate_fixture
@@ -143,11 +145,14 @@ async def test_setup_iskra_silent_port(
     )
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
-        {"port": com_port().device, "dsmr_version": "ISKRA_IE"},
+        {"port": com_port().device, "dsmr_version": version},
     )
 
     assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
     assert result["errors"] == {"base": "cannot_communicate"}
+    connection_factory.assert_called_once()
+    rfxtrx_connection_factory.assert_called_once()
 
     # A subsequent valid telegram should allow the same flow to complete.
     protocol.telegram = {
@@ -161,62 +166,7 @@ async def test_setup_iskra_silent_port(
     with patch("homeassistant.components.dsmr.async_setup_entry", return_value=None):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"],
-            {"port": com_port().device, "dsmr_version": "ISKRA_IE"},
-        )
-
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"]["serial_id"] is None
-
-
-async def test_setup_silent_port_5s(
-    hass: HomeAssistant,
-    dsmr_connection_send_validate_fixture: tuple[MagicMock, MagicMock, MagicMock],
-    rfxtrx_dsmr_connection_send_validate_fixture: tuple[
-        MagicMock, MagicMock, MagicMock
-    ],
-) -> None:
-    """Test a silent 5S meter is rejected and the flow can recover."""
-    (connection_factory, transport, protocol) = dsmr_connection_send_validate_fixture
-    (rfxtrx_connection_factory, _rfxtrx_transport, rfxtrx_protocol) = (
-        rfxtrx_dsmr_connection_send_validate_fixture
-    )
-    protocol.telegram = {}
-    rfxtrx_protocol.telegram = {}
-
-    async def return_empty_telegram(
-        *_args: Any, **_kwargs: Any
-    ) -> tuple[MagicMock, MagicMock]:
-        return transport, protocol
-
-    connection_factory.side_effect = return_empty_telegram
-
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {"port": com_port().device, "dsmr_version": "5S"},
-    )
-
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "user"
-    assert result["errors"] == {"base": "cannot_communicate"}
-    connection_factory.assert_called_once()
-    rfxtrx_connection_factory.assert_called_once()
-
-    # A subsequent valid telegram should allow the same flow to complete.
-    connection_factory.side_effect = None
-    protocol.telegram = {
-        P1_MESSAGE_TIMESTAMP: CosemObject(
-            P1_MESSAGE_TIMESTAMP, [{"value": "12345678", "unit": ""}]
-        ),
-    }
-    connection_factory.reset_mock()
-    rfxtrx_connection_factory.reset_mock()
-    with patch("homeassistant.components.dsmr.async_setup_entry", return_value=None):
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"],
-            {"port": com_port().device, "dsmr_version": "5S"},
+            {"port": com_port().device, "dsmr_version": version},
         )
         await hass.async_block_till_done()
 
