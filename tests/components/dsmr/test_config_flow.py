@@ -16,6 +16,7 @@ from homeassistant.components.dsmr.config_flow import (
     CannotCommunicate,
     CannotConnect,
     InvalidKey,
+    _validate_dsmr_connection,
 )
 from homeassistant.components.dsmr.const import DOMAIN
 from homeassistant.components.usb import SerialDevice
@@ -166,6 +167,31 @@ async def test_setup_iskra_silent_port(
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"]["serial_id"] is None
+
+
+@pytest.mark.parametrize("version", ["5S", "SAGEMCOM_T210_D_R"])
+async def test_setup_silent_port_requires_telegram_for_legacy_profiles(
+    hass: HomeAssistant,
+    dsmr_connection_send_validate_fixture: tuple[MagicMock, MagicMock, MagicMock],
+    version: str,
+) -> None:
+    """Test that legacy profiles reject a connection without a telegram."""
+    (connection_factory, transport, protocol) = dsmr_connection_send_validate_fixture
+    protocol.telegram = {}
+
+    async def return_empty_telegram(
+        *_args: Any, **_kwargs: Any
+    ) -> tuple[MagicMock, MagicMock]:
+        return transport, protocol
+
+    connection_factory.side_effect = return_empty_telegram
+
+    with pytest.raises(CannotCommunicate):
+        await _validate_dsmr_connection(
+            hass,
+            {"port": com_port().device, "dsmr_version": version},
+            "dsmr_protocol",
+        )
 
 
 @pytest.mark.parametrize(

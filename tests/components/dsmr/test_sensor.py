@@ -2341,7 +2341,7 @@ async def test_swiss_and_iskra_meter_entities(
 
 
 def test_swiss_and_iskra_sensor_support() -> None:
-    """Test that only the objects exposed by each parser profile are enabled."""
+    """Guard profile allowlists, including disabled-by-default Swiss counters."""
     sensors = {sensor.key: sensor for sensor in SENSORS}
 
     for key in (
