@@ -16,7 +16,6 @@ from homeassistant.components.dsmr.config_flow import (
     CannotCommunicate,
     CannotConnect,
     InvalidKey,
-    _validate_dsmr_connection,
 )
 from homeassistant.components.dsmr.const import DOMAIN
 from homeassistant.components.usb import SerialDevice
@@ -173,11 +172,18 @@ async def test_setup_iskra_silent_port(
 async def test_setup_silent_port_requires_telegram_for_legacy_profiles(
     hass: HomeAssistant,
     dsmr_connection_send_validate_fixture: tuple[MagicMock, MagicMock, MagicMock],
+    rfxtrx_dsmr_connection_send_validate_fixture: tuple[
+        MagicMock, MagicMock, MagicMock
+    ],
     version: str,
 ) -> None:
     """Test that legacy profiles reject a connection without a telegram."""
     (connection_factory, transport, protocol) = dsmr_connection_send_validate_fixture
+    (rfxtrx_connection_factory, _rfxtrx_transport, rfxtrx_protocol) = (
+        rfxtrx_dsmr_connection_send_validate_fixture
+    )
     protocol.telegram = {}
+    rfxtrx_protocol.telegram = {}
 
     async def return_empty_telegram(
         *_args: Any, **_kwargs: Any
@@ -186,12 +192,36 @@ async def test_setup_silent_port_requires_telegram_for_legacy_profiles(
 
     connection_factory.side_effect = return_empty_telegram
 
-    with pytest.raises(CannotCommunicate):
-        await _validate_dsmr_connection(
-            hass,
-            {"port": com_port().device, "dsmr_version": version},
-            "dsmr_protocol",
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {"port": com_port().device, "dsmr_version": version},
+    )
+
+    if version == "5S":
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "user"
+        assert result["errors"] == {"base": "cannot_communicate"}
+        assert connection_factory.call_count == 1
+        assert rfxtrx_connection_factory.call_count == 1
+    else:
+        # Encrypted profiles ask for a key before attempting the connection.
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "encryption_key"
+
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {"encryption_key": "aabbccddeeff00112233445566778899"},
         )
+
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "encryption_key"
+        assert result["errors"] == {"base": "cannot_communicate"}
+        connection_factory.assert_called_once()
+        # Encrypted profiles must not fall back to the RFXtrx reader.
+        rfxtrx_connection_factory.assert_not_called()
 
 
 @pytest.mark.parametrize(
