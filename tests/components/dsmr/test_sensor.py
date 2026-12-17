@@ -2458,6 +2458,7 @@ async def test_eso_lt_initial_profile_confirmation_removes_provisional_entities(
         == phase_two_entity_id
     )
 
+
 def test_eso_lt_sensor_descriptions_cover_parser_catalog() -> None:
     """Test the parser catalog is described without treating every field as present."""
     parser_objects = {
