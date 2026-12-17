@@ -81,7 +81,7 @@ def get_eso_profile(telegram: Telegram) -> str | None:
 
     try:
         profile = bytes.fromhex(value).decode("ascii")
-    except (ValueError, UnicodeDecodeError):
+    except ValueError:
         return None
 
     return profile or None
@@ -1675,18 +1675,15 @@ async def async_reconcile_entities(
             ):
                 # A profile transition is only trusted when the telegram also
                 # contains the mandatory cumulative energy registers.
-                profile_changed = (
-                    profile_state.last_profile is not None
-                    and eso_profile != profile_state.last_profile
-                )
-                if profile_changed:
+                profile_changed = eso_profile != profile_state.last_profile
+                if profile_state.last_profile is None:
+                    LOGGER.debug("Detected initial ESO meter profile: %s", eso_profile)
+                elif profile_changed:
                     LOGGER.debug(
                         "Detected ESO meter profile change: %s -> %s",
                         profile_state.last_profile,
                         eso_profile,
                     )
-                elif profile_state.last_profile is None:
-                    LOGGER.debug("Detected ESO meter profile: %s", eso_profile)
                 profile_state.last_profile = eso_profile
             profile_state.checked = True
 
