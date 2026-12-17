@@ -2,7 +2,7 @@
 
 import asyncio
 from asyncio import CancelledError
-from collections.abc import Callable, Generator
+from collections.abc import Generator
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -42,7 +42,10 @@ from homeassistant.helpers.dispatcher import (
     async_dispatcher_connect,
     async_dispatcher_send,
 )
-from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.entity_platform import (
+    AddConfigEntryEntitiesCallback,
+    async_get_platforms,
+)
 from homeassistant.helpers.typing import StateType
 
 from . import DsmrConfigEntry
@@ -63,10 +66,26 @@ from .const import (
     RFXTRX_DSMR_PROTOCOL,
 )
 
-EVENT_FIRST_TELEGRAM = "dsmr_first_telegram_{}"
 EVENT_TELEGRAM = "dsmr_telegram_{}"
 
 UNIT_CONVERSION = {"m3": UnitOfVolume.CUBIC_METERS}
+
+
+def get_eso_profile(telegram: Telegram) -> str | None:
+    """Return the decoded ESO profile name from the 96.13.0 text message."""
+    if (profile_object := getattr(telegram, "TEXT_MESSAGE", None)) is None:
+        return None
+
+    value = profile_object.value
+    if not isinstance(value, str):
+        return None
+
+    try:
+        profile = bytes.fromhex(value).decode("ascii")
+    except ValueError:
+        return None
+
+    return profile or None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -299,7 +318,7 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
         key="short_power_failure_count",
         translation_key="short_power_failure_count",
         obis_reference="SHORT_POWER_FAILURE_COUNT",
-        dsmr_versions={"2.2", "4", "5", "5L", "MSn", "5SWISS"},
+        dsmr_versions={"2.2", "4", "5", "5ESOLT", "5L", "5SWISS", "MSn"},
         entity_registry_enabled_default=False,
         state_class=SensorStateClass.TOTAL_INCREASING,
         is_event_counter=True,
@@ -319,7 +338,7 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
         key="voltage_sag_l1_count",
         translation_key="voltage_sag_l1_count",
         obis_reference="VOLTAGE_SAG_L1_COUNT",
-        dsmr_versions={"2.2", "4", "5", "5L", "MSn", "5SWISS"},
+        dsmr_versions={"2.2", "4", "5", "5ESOLT", "5L", "5SWISS", "MSn"},
         entity_registry_enabled_default=False,
         state_class=SensorStateClass.TOTAL_INCREASING,
         is_event_counter=True,
@@ -329,7 +348,7 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
         key="voltage_sag_l2_count",
         translation_key="voltage_sag_l2_count",
         obis_reference="VOLTAGE_SAG_L2_COUNT",
-        dsmr_versions={"2.2", "4", "5", "5L", "MSn", "5SWISS"},
+        dsmr_versions={"2.2", "4", "5", "5ESOLT", "5L", "5SWISS", "MSn"},
         entity_registry_enabled_default=False,
         state_class=SensorStateClass.TOTAL_INCREASING,
         is_event_counter=True,
@@ -339,7 +358,7 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
         key="voltage_sag_l3_count",
         translation_key="voltage_sag_l3_count",
         obis_reference="VOLTAGE_SAG_L3_COUNT",
-        dsmr_versions={"2.2", "4", "5", "5L", "MSn", "5SWISS"},
+        dsmr_versions={"2.2", "4", "5", "5ESOLT", "5L", "5SWISS", "MSn"},
         entity_registry_enabled_default=False,
         state_class=SensorStateClass.TOTAL_INCREASING,
         is_event_counter=True,
@@ -349,7 +368,7 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
         key="voltage_swell_l1_count",
         translation_key="voltage_swell_l1_count",
         obis_reference="VOLTAGE_SWELL_L1_COUNT",
-        dsmr_versions={"2.2", "4", "5", "5L", "MSn", "5SWISS"},
+        dsmr_versions={"2.2", "4", "5", "5ESOLT", "5L", "5SWISS", "MSn"},
         entity_registry_enabled_default=False,
         state_class=SensorStateClass.TOTAL_INCREASING,
         is_event_counter=True,
@@ -359,7 +378,7 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
         key="voltage_swell_l2_count",
         translation_key="voltage_swell_l2_count",
         obis_reference="VOLTAGE_SWELL_L2_COUNT",
-        dsmr_versions={"2.2", "4", "5", "5L", "MSn", "5SWISS"},
+        dsmr_versions={"2.2", "4", "5", "5ESOLT", "5L", "5SWISS", "MSn"},
         entity_registry_enabled_default=False,
         state_class=SensorStateClass.TOTAL_INCREASING,
         is_event_counter=True,
@@ -369,7 +388,7 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
         key="voltage_swell_l3_count",
         translation_key="voltage_swell_l3_count",
         obis_reference="VOLTAGE_SWELL_L3_COUNT",
-        dsmr_versions={"2.2", "4", "5", "5L", "MSn", "5SWISS"},
+        dsmr_versions={"2.2", "4", "5", "5ESOLT", "5L", "5SWISS", "MSn"},
         entity_registry_enabled_default=False,
         state_class=SensorStateClass.TOTAL_INCREASING,
         is_event_counter=True,
@@ -662,6 +681,667 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
+    DSMRSensorEntityDescription(
+        key="electricity_reactive_imported_total",
+        translation_key="electricity_reactive_imported_total",
+        obis_reference="ELECTRICITY_REACTIVE_IMPORTED_TOTAL",
+        dsmr_versions={"5ESOLT"},
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="electricity_reactive_imported_tariff_1",
+        translation_key="electricity_reactive_imported_tariff_1",
+        obis_reference="ELECTRICITY_REACTIVE_IMPORTED_TARIFF_1",
+        dsmr_versions={"5ESOLT"},
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="electricity_reactive_imported_tariff_2",
+        translation_key="electricity_reactive_imported_tariff_2",
+        obis_reference="ELECTRICITY_REACTIVE_IMPORTED_TARIFF_2",
+        dsmr_versions={"5ESOLT"},
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="electricity_reactive_imported_tariff_3",
+        translation_key="electricity_reactive_imported_tariff_3",
+        obis_reference="ELECTRICITY_REACTIVE_IMPORTED_TARIFF_3",
+        dsmr_versions={"5ESOLT"},
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="electricity_reactive_imported_tariff_4",
+        translation_key="electricity_reactive_imported_tariff_4",
+        obis_reference="ELECTRICITY_REACTIVE_IMPORTED_TARIFF_4",
+        dsmr_versions={"5ESOLT"},
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="electricity_reactive_exported_total",
+        translation_key="electricity_reactive_exported_total",
+        obis_reference="ELECTRICITY_REACTIVE_EXPORTED_TOTAL",
+        dsmr_versions={"5ESOLT"},
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="electricity_reactive_exported_tariff_1",
+        translation_key="electricity_reactive_exported_tariff_1",
+        obis_reference="ELECTRICITY_REACTIVE_EXPORTED_TARIFF_1",
+        dsmr_versions={"5ESOLT"},
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="electricity_reactive_exported_tariff_2",
+        translation_key="electricity_reactive_exported_tariff_2",
+        obis_reference="ELECTRICITY_REACTIVE_EXPORTED_TARIFF_2",
+        dsmr_versions={"5ESOLT"},
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="electricity_reactive_exported_tariff_3",
+        translation_key="electricity_reactive_exported_tariff_3",
+        obis_reference="ELECTRICITY_REACTIVE_EXPORTED_TARIFF_3",
+        dsmr_versions={"5ESOLT"},
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="electricity_reactive_exported_tariff_4",
+        translation_key="electricity_reactive_exported_tariff_4",
+        obis_reference="ELECTRICITY_REACTIVE_EXPORTED_TARIFF_4",
+        dsmr_versions={"5ESOLT"},
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="current_reactive_imported",
+        translation_key="current_reactive_imported",
+        obis_reference="CURRENT_REACTIVE_IMPORTED",
+        dsmr_versions={"5ESOLT"},
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="current_reactive_exported",
+        translation_key="current_reactive_exported",
+        obis_reference="CURRENT_REACTIVE_EXPORTED",
+        dsmr_versions={"5ESOLT"},
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="instantaneous_reactive_power_l1_positive",
+        translation_key="instantaneous_reactive_power_l1_positive",
+        obis_reference="INSTANTANEOUS_REACTIVE_POWER_L1_POSITIVE",
+        dsmr_versions={"5ESOLT"},
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="instantaneous_reactive_power_l2_positive",
+        translation_key="instantaneous_reactive_power_l2_positive",
+        obis_reference="INSTANTANEOUS_REACTIVE_POWER_L2_POSITIVE",
+        dsmr_versions={"5ESOLT"},
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="instantaneous_reactive_power_l3_positive",
+        translation_key="instantaneous_reactive_power_l3_positive",
+        obis_reference="INSTANTANEOUS_REACTIVE_POWER_L3_POSITIVE",
+        dsmr_versions={"5ESOLT"},
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="instantaneous_reactive_power_l1_negative",
+        translation_key="instantaneous_reactive_power_l1_negative",
+        obis_reference="INSTANTANEOUS_REACTIVE_POWER_L1_NEGATIVE",
+        dsmr_versions={"5ESOLT"},
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="instantaneous_reactive_power_l2_negative",
+        translation_key="instantaneous_reactive_power_l2_negative",
+        obis_reference="INSTANTANEOUS_REACTIVE_POWER_L2_NEGATIVE",
+        dsmr_versions={"5ESOLT"},
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="instantaneous_reactive_power_l3_negative",
+        translation_key="instantaneous_reactive_power_l3_negative",
+        obis_reference="INSTANTANEOUS_REACTIVE_POWER_L3_NEGATIVE",
+        dsmr_versions={"5ESOLT"},
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="average_voltage_l1",
+        translation_key="average_voltage_l1",
+        obis_reference="ESO_LT_AVERAGE_VOLTAGE_L1",
+        dsmr_versions={"5ESOLT"},
+        device_class=SensorDeviceClass.VOLTAGE,
+        native_unit_of_measurement="V",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="average_voltage_l2",
+        translation_key="average_voltage_l2",
+        obis_reference="ESO_LT_AVERAGE_VOLTAGE_L2",
+        dsmr_versions={"5ESOLT"},
+        device_class=SensorDeviceClass.VOLTAGE,
+        native_unit_of_measurement="V",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="average_voltage_l3",
+        translation_key="average_voltage_l3",
+        obis_reference="ESO_LT_AVERAGE_VOLTAGE_L3",
+        dsmr_versions={"5ESOLT"},
+        device_class=SensorDeviceClass.VOLTAGE,
+        native_unit_of_measurement="V",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="eso_lt_instantaneous_voltage",
+        translation_key="eso_lt_instantaneous_voltage",
+        obis_reference="ESO_LT_INSTANTANEOUS_VOLTAGE",
+        dsmr_versions={"5ESOLT"},
+        device_class=SensorDeviceClass.VOLTAGE,
+        native_unit_of_measurement="V",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="eso_lt_instantaneous_current",
+        translation_key="eso_lt_instantaneous_current",
+        obis_reference="ESO_LT_INSTANTANEOUS_CURRENT",
+        dsmr_versions={"5ESOLT"},
+        device_class=SensorDeviceClass.CURRENT,
+        native_unit_of_measurement="A",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="instantaneous_current_in_neutral",
+        translation_key="instantaneous_current_in_neutral",
+        obis_reference="ESO_LT_INSTANTANEOUS_CURRENT_IN_NEUTRAL",
+        dsmr_versions={"5ESOLT"},
+        device_class=SensorDeviceClass.CURRENT,
+        native_unit_of_measurement="A",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="instantaneous_current_sum_over_all_phases",
+        translation_key="instantaneous_current_sum_over_all_phases",
+        obis_reference="ESO_LT_INSTANTANEOUS_CURRENT_SUM_OVER_ALL_PHASES",
+        dsmr_versions={"5ESOLT"},
+        device_class=SensorDeviceClass.CURRENT,
+        native_unit_of_measurement="A",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="eso_lt_frequency",
+        translation_key="eso_lt_frequency",
+        obis_reference="ESO_LT_FREQUENCY",
+        dsmr_versions={"5ESOLT"},
+        device_class=SensorDeviceClass.FREQUENCY,
+        native_unit_of_measurement="Hz",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="eso_lt_instantaneous_active_power",
+        translation_key="eso_lt_instantaneous_active_power",
+        obis_reference="ESO_LT_INSTANTANEOUS_ACTIVE_POWER",
+        dsmr_versions={"5ESOLT"},
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement="kW",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="instantaneous_apparent_import_power",
+        translation_key="instantaneous_apparent_import_power",
+        obis_reference="ESO_LT_INSTANTANEOUS_APPARENT_IMPORT_POWER",
+        dsmr_versions={"5ESOLT"},
+        native_unit_of_measurement="kVA",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="instantaneous_apparent_import_power_l1",
+        translation_key="instantaneous_apparent_import_power_l1",
+        obis_reference="ESO_LT_INSTANTANEOUS_APPARENT_IMPORT_POWER_L1",
+        dsmr_versions={"5ESOLT"},
+        native_unit_of_measurement="kVA",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="instantaneous_apparent_import_power_l2",
+        translation_key="instantaneous_apparent_import_power_l2",
+        obis_reference="ESO_LT_INSTANTANEOUS_APPARENT_IMPORT_POWER_L2",
+        dsmr_versions={"5ESOLT"},
+        native_unit_of_measurement="kVA",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="instantaneous_apparent_import_power_l3",
+        translation_key="instantaneous_apparent_import_power_l3",
+        obis_reference="ESO_LT_INSTANTANEOUS_APPARENT_IMPORT_POWER_L3",
+        dsmr_versions={"5ESOLT"},
+        native_unit_of_measurement="kVA",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="instantaneous_apparent_export_power",
+        translation_key="instantaneous_apparent_export_power",
+        obis_reference="ESO_LT_INSTANTANEOUS_APPARENT_EXPORT_POWER",
+        dsmr_versions={"5ESOLT"},
+        native_unit_of_measurement="kVA",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="instantaneous_apparent_export_power_l1",
+        translation_key="instantaneous_apparent_export_power_l1",
+        obis_reference="ESO_LT_INSTANTANEOUS_APPARENT_EXPORT_POWER_L1",
+        dsmr_versions={"5ESOLT"},
+        native_unit_of_measurement="kVA",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="instantaneous_apparent_export_power_l2",
+        translation_key="instantaneous_apparent_export_power_l2",
+        obis_reference="ESO_LT_INSTANTANEOUS_APPARENT_EXPORT_POWER_L2",
+        dsmr_versions={"5ESOLT"},
+        native_unit_of_measurement="kVA",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="instantaneous_apparent_export_power_l3",
+        translation_key="instantaneous_apparent_export_power_l3",
+        obis_reference="ESO_LT_INSTANTANEOUS_APPARENT_EXPORT_POWER_L3",
+        dsmr_versions={"5ESOLT"},
+        native_unit_of_measurement="kVA",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="average_import_power",
+        translation_key="average_import_power",
+        obis_reference="ESO_LT_AVERAGE_IMPORT_POWER",
+        dsmr_versions={"5ESOLT"},
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement="kW",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="average_net_power",
+        translation_key="average_net_power",
+        obis_reference="ESO_LT_AVERAGE_NET_POWER",
+        dsmr_versions={"5ESOLT"},
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement="kW",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="average_total_power",
+        translation_key="average_total_power",
+        obis_reference="ESO_LT_AVERAGE_TOTAL_POWER",
+        dsmr_versions={"5ESOLT"},
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement="kW",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="instantaneous_power_factor_total",
+        translation_key="instantaneous_power_factor_total",
+        obis_reference="ESO_LT_INSTANTANEOUS_POWER_FACTOR_TOTAL",
+        dsmr_versions={"5ESOLT"},
+        device_class=SensorDeviceClass.POWER_FACTOR,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="instantaneous_power_factor_l1",
+        translation_key="instantaneous_power_factor_l1",
+        obis_reference="ESO_LT_INSTANTANEOUS_POWER_FACTOR_L1",
+        dsmr_versions={"5ESOLT"},
+        device_class=SensorDeviceClass.POWER_FACTOR,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="instantaneous_power_factor_l2",
+        translation_key="instantaneous_power_factor_l2",
+        obis_reference="ESO_LT_INSTANTANEOUS_POWER_FACTOR_L2",
+        dsmr_versions={"5ESOLT"},
+        device_class=SensorDeviceClass.POWER_FACTOR,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="instantaneous_power_factor_l3",
+        translation_key="instantaneous_power_factor_l3",
+        obis_reference="ESO_LT_INSTANTANEOUS_POWER_FACTOR_L3",
+        dsmr_versions={"5ESOLT"},
+        device_class=SensorDeviceClass.POWER_FACTOR,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="minimum_power_factor",
+        translation_key="minimum_power_factor",
+        obis_reference="ESO_LT_MINIMUM_POWER_FACTOR",
+        dsmr_versions={"5ESOLT"},
+        device_class=SensorDeviceClass.POWER_FACTOR,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="measurement_period",
+        translation_key="measurement_period",
+        obis_reference="ESO_LT_MEASUREMENT_PERIOD_3_FOR_INSTANTANEOUS_VALUES",
+        dsmr_versions={"5ESOLT"},
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement="s",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="demand_register_active_energy_import",
+        translation_key="demand_register_active_energy_import",
+        obis_reference="ESO_LT_DEMAND_REGISTER_1_ACTIVE_ENERGY_IMPORT",
+        dsmr_versions={"5ESOLT"},
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement="kW",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="demand_register_active_energy_export",
+        translation_key="demand_register_active_energy_export",
+        obis_reference="ESO_LT_DEMAND_REGISTER_2_ACTIVE_ENERGY_EXPORT",
+        dsmr_versions={"5ESOLT"},
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement="kW",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="demand_register_reactive_energy_import",
+        translation_key="demand_register_reactive_energy_import",
+        obis_reference="ESO_LT_DEMAND_REGISTER_3_REACTIVE_ENERGY_IMPORT",
+        dsmr_versions={"5ESOLT"},
+        native_unit_of_measurement="kvar",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="demand_register_reactive_energy_export",
+        translation_key="demand_register_reactive_energy_export",
+        obis_reference="ESO_LT_DEMAND_REGISTER_4_REACTIVE_ENERGY_EXPORT",
+        dsmr_versions={"5ESOLT"},
+        native_unit_of_measurement="kvar",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="demand_register_apparent_energy_import",
+        translation_key="demand_register_apparent_energy_import",
+        obis_reference="ESO_LT_DEMAND_REGISTER_5_APPARENT_ENERGY_IMPORT",
+        dsmr_versions={"5ESOLT"},
+        native_unit_of_measurement="kVA",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="demand_register_apparent_energy_export",
+        translation_key="demand_register_apparent_energy_export",
+        obis_reference="ESO_LT_DEMAND_REGISTER_6_APPARENT_ENERGY_EXPORT",
+        dsmr_versions={"5ESOLT"},
+        native_unit_of_measurement="kVA",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="duration_of_last_voltage_sag_l1",
+        translation_key="duration_of_last_voltage_sag_l1",
+        obis_reference="ESO_LT_DURATION_OF_LAST_VOLTAGE_SAG_L1",
+        dsmr_versions={"5ESOLT"},
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement="s",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="duration_of_last_voltage_sag_l2",
+        translation_key="duration_of_last_voltage_sag_l2",
+        obis_reference="ESO_LT_DURATION_OF_LAST_VOLTAGE_SAG_L2",
+        dsmr_versions={"5ESOLT"},
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement="s",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="duration_of_last_voltage_sag_l3",
+        translation_key="duration_of_last_voltage_sag_l3",
+        obis_reference="ESO_LT_DURATION_OF_LAST_VOLTAGE_SAG_L3",
+        dsmr_versions={"5ESOLT"},
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement="s",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="magnitude_of_last_voltage_sag_l1",
+        translation_key="magnitude_of_last_voltage_sag_l1",
+        obis_reference="ESO_LT_MAGNITUDE_OF_LAST_VOLTAGE_SAG_L1",
+        dsmr_versions={"5ESOLT"},
+        device_class=SensorDeviceClass.VOLTAGE,
+        native_unit_of_measurement="V",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="magnitude_of_last_voltage_sag_l2",
+        translation_key="magnitude_of_last_voltage_sag_l2",
+        obis_reference="ESO_LT_MAGNITUDE_OF_LAST_VOLTAGE_SAG_L2",
+        dsmr_versions={"5ESOLT"},
+        device_class=SensorDeviceClass.VOLTAGE,
+        native_unit_of_measurement="V",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="magnitude_of_last_voltage_sag_l3",
+        translation_key="magnitude_of_last_voltage_sag_l3",
+        obis_reference="ESO_LT_MAGNITUDE_OF_LAST_VOLTAGE_SAG_L3",
+        dsmr_versions={"5ESOLT"},
+        device_class=SensorDeviceClass.VOLTAGE,
+        native_unit_of_measurement="V",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="duration_of_last_voltage_swell_l1",
+        translation_key="duration_of_last_voltage_swell_l1",
+        obis_reference="ESO_LT_DURATION_OF_LAST_VOLTAGE_SWELL_L1",
+        dsmr_versions={"5ESOLT"},
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement="s",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="duration_of_last_voltage_swell_l2",
+        translation_key="duration_of_last_voltage_swell_l2",
+        obis_reference="ESO_LT_DURATION_OF_LAST_VOLTAGE_SWELL_L2",
+        dsmr_versions={"5ESOLT"},
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement="s",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="duration_of_last_voltage_swell_l3",
+        translation_key="duration_of_last_voltage_swell_l3",
+        obis_reference="ESO_LT_DURATION_OF_LAST_VOLTAGE_SWELL_L3",
+        dsmr_versions={"5ESOLT"},
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement="s",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="magnitude_of_last_voltage_swell_l1",
+        translation_key="magnitude_of_last_voltage_swell_l1",
+        obis_reference="ESO_LT_MAGNITUDE_OF_LAST_VOLTAGE_SWELL_L1",
+        dsmr_versions={"5ESOLT"},
+        device_class=SensorDeviceClass.VOLTAGE,
+        native_unit_of_measurement="V",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="magnitude_of_last_voltage_swell_l2",
+        translation_key="magnitude_of_last_voltage_swell_l2",
+        obis_reference="ESO_LT_MAGNITUDE_OF_LAST_VOLTAGE_SWELL_L2",
+        dsmr_versions={"5ESOLT"},
+        device_class=SensorDeviceClass.VOLTAGE,
+        native_unit_of_measurement="V",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="magnitude_of_last_voltage_swell_l3",
+        translation_key="magnitude_of_last_voltage_swell_l3",
+        obis_reference="ESO_LT_MAGNITUDE_OF_LAST_VOLTAGE_SWELL_L3",
+        dsmr_versions={"5ESOLT"},
+        device_class=SensorDeviceClass.VOLTAGE,
+        native_unit_of_measurement="V",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="active_firmware_identifier",
+        translation_key="active_firmware_identifier",
+        obis_reference="ESO_LT_ACTIVE_FIRMWARE_IDENTIFIER",
+        dsmr_versions={"5ESOLT"},
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="active_firmware_signature",
+        translation_key="active_firmware_signature",
+        obis_reference="ESO_LT_ACTIVE_FIRMWARE_SIGNATURE",
+        dsmr_versions={"5ESOLT"},
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="active_firmware_identifier_1",
+        translation_key="active_firmware_identifier_1",
+        obis_reference="ESO_LT_ACTIVE_FIRMWARE_IDENTIFIER_1",
+        dsmr_versions={"5ESOLT"},
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    DSMRSensorEntityDescription(
+        key="active_firmware_signature_1",
+        translation_key="active_firmware_signature_1",
+        obis_reference="ESO_LT_ACTIVE_FIRMWARE_SIGNATURE_1",
+        dsmr_versions={"5ESOLT"},
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
 )
 
 SENSORS_MBUS_DEVICE_TYPE: dict[int, tuple[DSMRSensorEntityDescription, ...]] = {
@@ -807,8 +1487,11 @@ def is_supported_description(
     description: DSMRSensorEntityDescription,
     dsmr_version: str,
 ) -> bool:
-    """Check if this is a supported description for this telegram."""
-    return hasattr(data, description.obis_reference) and (
+    """Check if this description is present and supported by the meter profile."""
+    if not hasattr(data, description.obis_reference):
+        return False
+
+    return (
         description.dsmr_versions is None or dsmr_version in description.dsmr_versions
     )
 
@@ -862,6 +1545,160 @@ def get_dsmr_object(
     return getattr(telegram_or_device, obis_reference, None)
 
 
+@dataclass
+class ESOProfileState:
+    """Track the last observed ESO profile."""
+
+    last_profile: str | None = None
+    checked: bool = False
+
+
+def create_desired_entities(
+    hass: HomeAssistant,
+    entry: DsmrConfigEntry,
+    telegram: Telegram,
+    dsmr_version: str,
+) -> dict[str, DSMREntity]:
+    """Create entities for fields present in the current telegram."""
+    desired_entities: dict[str, DSMREntity] = {}
+    for entity in create_mbus_entities(hass, telegram, entry, dsmr_version):
+        assert entity.unique_id is not None
+        desired_entities[entity.unique_id] = entity
+
+    for description in SENSORS:
+        if not is_supported_description(telegram, description, dsmr_version) or (
+            (description.is_gas or description.is_heat)
+            and CONF_SERIAL_ID_GAS not in entry.data
+        ):
+            continue
+
+        entity = (
+            DSMRBelgiumDemandHistory(description, entry, telegram)
+            if description.key == "belgium_maximum_demand_history"
+            else DSMREntity(
+                description,
+                entry,
+                telegram,
+                *device_class_and_uom(telegram, description),  # type: ignore[arg-type]
+            )
+        )
+        assert entity.unique_id is not None
+        desired_entities[entity.unique_id] = entity
+
+    return desired_entities
+
+
+async def async_remove_obsolete_entities(
+    hass: HomeAssistant,
+    entry: DsmrConfigEntry,
+    active_entities: dict[str, DSMREntity],
+    desired_entities: dict[str, DSMREntity],
+    *,
+    profile_changed: bool,
+) -> None:
+    """Remove obsolete ESO entities after a confirmed profile transition."""
+    if not profile_changed:
+        return
+
+    # A confirmed profile transition changes the set of OBIS objects emitted
+    # by the meter. Remove every entity whose object is no longer present,
+    # including shared DSMR descriptions such as the L2/L3 measurements.
+    removed_unique_ids = active_entities.keys() - desired_entities.keys()
+    if not removed_unique_ids:
+        return
+
+    entity_registry = er.async_get(hass)
+    platforms = async_get_platforms(hass, DOMAIN)
+    for unique_id in removed_unique_ids:
+        entity_id = entity_registry.async_get_entity_id(
+            SENSOR_DOMAIN, DOMAIN, unique_id
+        )
+        if entity_id is not None:
+            for platform in platforms:
+                if platform.config_entry is entry and entity_id in platform.entities:
+                    await platform.async_remove_entity(entity_id)
+                    break
+        active_entities.pop(unique_id)
+
+
+def async_add_new_entities(
+    async_add_entities: AddConfigEntryEntitiesCallback,
+    active_entities: dict[str, DSMREntity],
+    desired_entities: dict[str, DSMREntity],
+) -> None:
+    """Add entities that are newly present in the current telegram/profile."""
+    new_entities = [
+        entity
+        for unique_id, entity in desired_entities.items()
+        if unique_id not in active_entities
+    ]
+    if new_entities:
+        async_add_entities(new_entities)
+    active_entities.update(
+        {
+            unique_id: entity
+            for unique_id, entity in desired_entities.items()
+            if unique_id not in active_entities
+        }
+    )
+
+
+async def async_reconcile_entities(
+    hass: HomeAssistant,
+    entry: DsmrConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+    active_entities: dict[str, DSMREntity],
+    reconcile_lock: asyncio.Lock,
+    profile_state: ESOProfileState,
+    dsmr_version: str,
+) -> None:
+    """Reconcile the entity set with fields in the latest telegram."""
+    async with reconcile_lock:
+        telegram = entry.runtime_data.telegram
+        if not telegram:
+            return
+
+        eso_profile = get_eso_profile(telegram) if dsmr_version == "5ESOLT" else None
+        profile_changed = False
+        if dsmr_version == "5ESOLT":
+            if eso_profile is None:
+                if not profile_state.checked:
+                    LOGGER.warning(
+                        "ESO meter reported an unknown or missing profile; "
+                        "using fields present in the telegram"
+                    )
+            elif all(
+                hasattr(telegram, obis_reference)
+                for obis_reference in (
+                    "ELECTRICITY_IMPORTED_TOTAL",
+                    "ELECTRICITY_EXPORTED_TOTAL",
+                )
+            ):
+                # A profile transition is only trusted when the telegram also
+                # contains the mandatory cumulative energy registers.
+                profile_changed = eso_profile != profile_state.last_profile
+                if profile_state.last_profile is None:
+                    LOGGER.debug("Detected initial ESO meter profile: %s", eso_profile)
+                elif profile_changed:
+                    LOGGER.debug(
+                        "Detected ESO meter profile change: %s -> %s",
+                        profile_state.last_profile,
+                        eso_profile,
+                    )
+                profile_state.last_profile = eso_profile
+            profile_state.checked = True
+
+        desired_entities = create_desired_entities(hass, entry, telegram, dsmr_version)
+        await async_remove_obsolete_entities(
+            hass,
+            entry,
+            active_entities,
+            desired_entities,
+            profile_changed=profile_changed,
+        )
+        async_add_new_entities(async_add_entities, active_entities, desired_entities)
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: DsmrConfigEntry,
@@ -869,58 +1706,27 @@ async def async_setup_entry(
 ) -> None:
     """Set up the DSMR sensor."""
     dsmr_version = entry.data[CONF_DSMR_VERSION]
-    initialized: bool = False
-    add_entities_handler: Callable[[], None] | None
-
-    @callback
-    def init_async_add_entities(telegram: Telegram) -> None:
-        """Add the sensor entities after the first telegram was received."""
-        nonlocal add_entities_handler
-        assert add_entities_handler is not None
-        add_entities_handler()
-        add_entities_handler = None
-
-        entities: list[DSMREntity] = []
-        entities.extend(create_mbus_entities(hass, telegram, entry, dsmr_version))
-
-        entities.extend(
-            [
-                (
-                    DSMRBelgiumDemandHistory(description, entry, telegram)
-                    if description.key == "belgium_maximum_demand_history"
-                    else DSMREntity(
-                        description,
-                        entry,
-                        telegram,
-                        *device_class_and_uom(telegram, description),  # type: ignore[arg-type]
-                    )
-                )
-                for description in SENSORS
-                if is_supported_description(telegram, description, dsmr_version)
-                and (
-                    (not description.is_gas and not description.is_heat)
-                    or CONF_SERIAL_ID_GAS in entry.data
-                )
-            ]
-        )
-        async_add_entities(entities)
-
-    add_entities_handler = async_dispatcher_connect(
-        hass, EVENT_FIRST_TELEGRAM.format(entry.entry_id), init_async_add_entities
-    )
+    active_entities: dict[str, DSMREntity] = {}
+    reconcile_lock = asyncio.Lock()
+    profile_state = ESOProfileState()
 
     def update_entities_telegram(telegram: Telegram | None) -> None:
         """Update entities with latest telegram and trigger state update."""
-        nonlocal initialized
-        # Make all added entities aware of new telegram
         async_dispatcher_send(hass, EVENT_TELEGRAM.format(entry.entry_id), telegram)
-
         entry.runtime_data.telegram = telegram
-
-        if not initialized and telegram:
-            initialized = True
-            async_dispatcher_send(
-                hass, EVENT_FIRST_TELEGRAM.format(entry.entry_id), telegram
+        if telegram:
+            entry.async_create_task(
+                hass,
+                async_reconcile_entities(
+                    hass,
+                    entry,
+                    async_add_entities,
+                    active_entities,
+                    reconcile_lock,
+                    profile_state,
+                    dsmr_version,
+                ),
+                "dsmr_reconcile_entities",
             )
 
     # Legacy network entries stored host and port separately; combine them into
@@ -1060,8 +1866,6 @@ async def async_setup_entry(
 
     @callback
     def _async_stop(_: Event) -> None:
-        if add_entities_handler is not None:
-            add_entities_handler()
         task.cancel()
 
     # Make sure task is cancelled on shutdown (or tests complete)
@@ -1190,6 +1994,10 @@ class DSMREntity(SensorEntity):
             "belgium_version_information",
             "belgium_equipment_identifier",
             "belgium_gas_equipment_identifier",
+            "active_firmware_identifier",
+            "active_firmware_signature",
+            "active_firmware_identifier_1",
+            "active_firmware_signature_1",
         }:
             return str(value)
 
