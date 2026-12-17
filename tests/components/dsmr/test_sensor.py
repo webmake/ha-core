@@ -2101,30 +2101,6 @@ async def test_eso_lt_meter(
             "kW",
         ),
         (
-            obis_references.ESO_LT_ACTIVE_FIRMWARE_IDENTIFIER,
-            "ESO_LT_ACTIVE_FIRMWARE_IDENTIFIER",
-            "000012345678901234",
-            "",
-        ),
-        (
-            obis_references.ESO_LT_ACTIVE_FIRMWARE_SIGNATURE,
-            "ESO_LT_ACTIVE_FIRMWARE_SIGNATURE",
-            "000098765432109876",
-            "",
-        ),
-        (
-            obis_references.ESO_LT_ACTIVE_FIRMWARE_IDENTIFIER_1,
-            "ESO_LT_ACTIVE_FIRMWARE_IDENTIFIER_1",
-            "000000000000123456",
-            "",
-        ),
-        (
-            obis_references.ESO_LT_ACTIVE_FIRMWARE_SIGNATURE_1,
-            "ESO_LT_ACTIVE_FIRMWARE_SIGNATURE_1",
-            "000000000000654321",
-            "",
-        ),
-        (
             obis_references.SHORT_POWER_FAILURE_COUNT,
             "SHORT_POWER_FAILURE_COUNT",
             "10",
@@ -2140,6 +2116,34 @@ async def test_eso_lt_meter(
         telegram.add(
             obis_reference,
             CosemObject((1, 0), [{"value": Decimal(value), "unit": unit}]),
+            obis_name,
+        )
+
+    for obis_reference, obis_name, value in (
+        (
+            obis_references.ESO_LT_ACTIVE_FIRMWARE_IDENTIFIER,
+            "ESO_LT_ACTIVE_FIRMWARE_IDENTIFIER",
+            "000012345678901234",
+        ),
+        (
+            obis_references.ESO_LT_ACTIVE_FIRMWARE_SIGNATURE,
+            "ESO_LT_ACTIVE_FIRMWARE_SIGNATURE",
+            "000098765432109876",
+        ),
+        (
+            obis_references.ESO_LT_ACTIVE_FIRMWARE_IDENTIFIER_1,
+            "ESO_LT_ACTIVE_FIRMWARE_IDENTIFIER_1",
+            "000000000000123456",
+        ),
+        (
+            obis_references.ESO_LT_ACTIVE_FIRMWARE_SIGNATURE_1,
+            "ESO_LT_ACTIVE_FIRMWARE_SIGNATURE_1",
+            "000000000000654321",
+        ),
+    ):
+        telegram.add(
+            obis_reference,
+            CosemObject((1, 0), [{"value": value, "unit": ""}]),
             obis_name,
         )
 
@@ -2248,6 +2252,29 @@ async def test_eso_lt_meter(
     )
     assert average_power_entity_id is not None
 
+    # A profile label in a partial telegram must not remove entities.
+    partial_three_phase_telegram = Telegram()
+    partial_three_phase_telegram.add(
+        obis_references.TEXT_MESSAGE,
+        CosemObject(
+            (0, 0),
+            [{"value": "73657450315F6D61785F337068", "unit": ""}],
+        ),
+        "TEXT_MESSAGE",
+    )
+    partial_three_phase_telegram.add(
+        obis_references.INSTANTANEOUS_REACTIVE_POWER_L2_POSITIVE,
+        CosemObject((1, 0), [{"value": Decimal("0.032"), "unit": "kvar"}]),
+        "INSTANTANEOUS_REACTIVE_POWER_L2_POSITIVE",
+    )
+    telegram_callback(partial_three_phase_telegram)
+    await hass.async_block_till_done()
+
+    old_state = hass.states.get(average_power_entity_id)
+    assert old_state is not None
+    assert Decimal(old_state.state) == Decimal("0.145")
+
+    # The complete telegram confirms the profile transition.
     three_phase_telegram = Telegram()
     three_phase_telegram.add(
         obis_references.TEXT_MESSAGE,
@@ -2256,6 +2283,22 @@ async def test_eso_lt_meter(
             [{"value": "73657450315F6D61785F337068", "unit": ""}],
         ),
         "TEXT_MESSAGE",
+    )
+    three_phase_telegram.add(
+        obis_references.ELECTRICITY_IMPORTED_TOTAL,
+        CosemObject(
+            (1, 0),
+            [{"value": Decimal("100.0"), "unit": UnitOfEnergy.KILO_WATT_HOUR}],
+        ),
+        "ELECTRICITY_IMPORTED_TOTAL",
+    )
+    three_phase_telegram.add(
+        obis_references.ELECTRICITY_EXPORTED_TOTAL,
+        CosemObject(
+            (1, 0),
+            [{"value": Decimal("10.0"), "unit": UnitOfEnergy.KILO_WATT_HOUR}],
+        ),
+        "ELECTRICITY_EXPORTED_TOTAL",
     )
     three_phase_telegram.add(
         obis_references.INSTANTANEOUS_REACTIVE_POWER_L2_POSITIVE,
@@ -2309,9 +2352,15 @@ def test_eso_lt_sensor_descriptions_cover_parser_catalog() -> None:
     parser_objects = {
         item["value_name"] for item in telegram_specifications.V5_ESO_LT["objects"]
     }
-    described_objects = {description.obis_reference for description in SENSORS}
+    described_objects = {
+        description.obis_reference
+        for description in SENSORS
+        if description.dsmr_versions is None or "5ESOLT" in description.dsmr_versions
+    }
     assert len(parser_objects) == 100
-    assert parser_objects <= described_objects
+    assert (
+        parser_objects - {"EQUIPMENT_IDENTIFIER", "TEXT_MESSAGE"}
+    ) <= described_objects
 
 
 @pytest.mark.parametrize(

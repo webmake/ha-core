@@ -1481,20 +1481,14 @@ def is_supported_description(
     data: Telegram | MbusDevice,
     description: DSMRSensorEntityDescription,
     dsmr_version: str,
-    eso_profile: str | None = None,
 ) -> bool:
     """Check if this description is present and supported by the meter profile."""
     if not hasattr(data, description.obis_reference):
         return False
 
-    if (
-        dsmr_version == "5ESOLT"
-        and description.dsmr_versions == {"5ESOLT"}
-        and eso_profile not in ESO_PROFILES
-    ):
-        return False
-
-    return description.dsmr_versions is None or dsmr_version in description.dsmr_versions
+    return (
+        description.dsmr_versions is None or dsmr_version in description.dsmr_versions
+    )
 
 
 def create_mbus_entities(
@@ -1559,7 +1553,6 @@ def create_desired_entities(
     entry: DsmrConfigEntry,
     telegram: Telegram,
     dsmr_version: str,
-    eso_profile: str | None,
 ) -> dict[str, DSMREntity]:
     """Create entities for fields present in the current telegram."""
     desired_entities: dict[str, DSMREntity] = {}
@@ -1568,9 +1561,7 @@ def create_desired_entities(
         desired_entities[entity.unique_id] = entity
 
     for description in SENSORS:
-        if not is_supported_description(
-            telegram, description, dsmr_version, eso_profile
-        ) or (
+        if not is_supported_description(telegram, description, dsmr_version) or (
             (description.is_gas or description.is_heat)
             and CONF_SERIAL_ID_GAS not in entry.data
         ):
@@ -1597,9 +1588,21 @@ async def async_remove_obsolete_entities(
     entry: DsmrConfigEntry,
     active_entities: dict[str, DSMREntity],
     desired_entities: dict[str, DSMREntity],
+    *,
+    profile_changed: bool,
 ) -> None:
-    """Remove entities no longer present in the current telegram/profile."""
-    removed_unique_ids = active_entities.keys() - desired_entities.keys()
+    """Remove obsolete ESO entities after a confirmed profile transition."""
+    if not profile_changed:
+        return
+
+    removed_unique_ids = {
+        unique_id
+        for unique_id in active_entities.keys() - desired_entities.keys()
+        if (
+            active_entities[unique_id].entity_description.dsmr_versions
+            == {"5ESOLT"}
+        )
+    }
     if not removed_unique_ids:
         return
 
@@ -1655,24 +1658,47 @@ async def async_reconcile_entities(
             return
 
         eso_profile = get_eso_profile(telegram) if dsmr_version == "5ESOLT" else None
+        profile_changed = False
         if dsmr_version == "5ESOLT":
-            if eso_profile is None and (
-                not profile_state.checked or profile_state.last_profile is not None
-            ):
-                LOGGER.warning(
-                    "ESO meter reported an unknown or missing profile; "
-                    "profile-specific sensors will not be created"
+            if eso_profile is None:
+                if not profile_state.checked:
+                    LOGGER.warning(
+                        "ESO meter reported an unknown or missing profile; "
+                        "using fields present in the telegram"
+                    )
+            elif all(
+                hasattr(telegram, obis_reference)
+                for obis_reference in (
+                    "ELECTRICITY_IMPORTED_TOTAL",
+                    "ELECTRICITY_EXPORTED_TOTAL",
                 )
-            elif eso_profile != profile_state.last_profile and eso_profile is not None:
-                LOGGER.debug("Detected ESO meter profile: %s", eso_profile)
+            ):
+                # A profile transition is only trusted when the telegram also
+                # contains the mandatory cumulative energy registers.
+                profile_changed = (
+                    profile_state.last_profile is not None
+                    and eso_profile != profile_state.last_profile
+                )
+                if profile_changed:
+                    LOGGER.debug(
+                        "Detected ESO meter profile change: %s -> %s",
+                        profile_state.last_profile,
+                        eso_profile,
+                    )
+                elif profile_state.last_profile is None:
+                    LOGGER.debug("Detected ESO meter profile: %s", eso_profile)
+                profile_state.last_profile = eso_profile
             profile_state.checked = True
-            profile_state.last_profile = eso_profile
 
         desired_entities = create_desired_entities(
-            hass, entry, telegram, dsmr_version, eso_profile
+            hass, entry, telegram, dsmr_version
         )
         await async_remove_obsolete_entities(
-            hass, entry, active_entities, desired_entities
+            hass,
+            entry,
+            active_entities,
+            desired_entities,
+            profile_changed=profile_changed,
         )
         async_add_new_entities(async_add_entities, active_entities, desired_entities)
 
@@ -1693,7 +1719,8 @@ async def async_setup_entry(
         async_dispatcher_send(hass, EVENT_TELEGRAM.format(entry.entry_id), telegram)
         entry.runtime_data.telegram = telegram
         if telegram:
-            hass.async_create_task(
+            entry.async_create_task(
+                hass,
                 async_reconcile_entities(
                     hass,
                     entry,
@@ -1702,7 +1729,8 @@ async def async_setup_entry(
                     reconcile_lock,
                     profile_state,
                     dsmr_version,
-                )
+                ),
+                "dsmr_reconcile_entities",
             )
 
     # Legacy network entries stored host and port separately; combine them into
