@@ -70,13 +70,6 @@ EVENT_TELEGRAM = "dsmr_telegram_{}"
 
 UNIT_CONVERSION = {"m3": UnitOfVolume.CUBIC_METERS}
 
-ESO_PROFILES = {
-    "setP1_max_1ph",
-    "setP1_max_3ph",
-    "setP1_extended_1ph",
-}
-
-
 def get_eso_profile(telegram: Telegram) -> str | None:
     """Return the decoded ESO profile name from the 96.13.0 text message."""
     if (profile_object := getattr(telegram, "TEXT_MESSAGE", None)) is None:
@@ -88,10 +81,10 @@ def get_eso_profile(telegram: Telegram) -> str | None:
 
     try:
         profile = bytes.fromhex(value).decode("ascii")
-    except ValueError, UnicodeDecodeError:
+    except (ValueError, UnicodeDecodeError):
         return None
 
-    return profile if profile in ESO_PROFILES else None
+    return profile or None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -1606,14 +1599,10 @@ async def async_remove_obsolete_entities(
     if not profile_changed:
         return
 
-    removed_unique_ids = {
-        unique_id
-        for unique_id in active_entities.keys() - desired_entities.keys()
-        if (
-            active_entities[unique_id].entity_description.dsmr_versions
-            == {"5ESOLT"}
-        )
-    }
+    # A confirmed profile transition changes the set of OBIS objects emitted
+    # by the meter. Remove every entity whose object is no longer present,
+    # including shared DSMR descriptions such as the L2/L3 measurements.
+    removed_unique_ids = active_entities.keys() - desired_entities.keys()
     if not removed_unique_ids:
         return
 

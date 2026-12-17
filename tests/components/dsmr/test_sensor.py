@@ -2366,16 +2366,20 @@ def test_eso_lt_sensor_descriptions_cover_parser_catalog() -> None:
 @pytest.mark.parametrize(
     ("encoded_profile", "expected_profile"),
     [
+        ("73657450315F7374616E646172645F317068", "setP1_standard_1ph"),
+        ("73657450315F7374616E646172645F337068", "setP1_standard_3ph"),
+        ("73657450315F657874656E6465645F317068", "setP1_extended_1ph"),
+        ("73657450315F657874656E6465645F337068", "setP1_extended_3ph"),
         ("73657450315F6D61785F317068", "setP1_max_1ph"),
         ("73657450315F6D61785F337068", "setP1_max_3ph"),
-        ("73657450315F657874656E6465645F317068", "setP1_extended_1ph"),
-        ("756e6b6e6f776e", None),
+        ("756e6b6e6f776e", "unknown"),
         ("not-hex", None),
+        ("ff", None),
         ("", None),
     ],
 )
 def test_get_eso_profile(encoded_profile: str, expected_profile: str | None) -> None:
-    """Test decoding and validating the ESO profile label."""
+    """Test decoding known and future ESO profile labels without a whitelist."""
     telegram = Telegram()
     telegram.add(
         obis_references.TEXT_MESSAGE,
