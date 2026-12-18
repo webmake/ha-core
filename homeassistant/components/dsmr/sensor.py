@@ -1583,6 +1583,7 @@ class ESOProfileState:
     checked: bool = False
     provisional_unique_ids: set[str] = field(default_factory=set)
     migrated_mbus_device_ids: set[str] = field(default_factory=set)
+    entities_initialized: bool = False
 
 
 def create_desired_entities(
@@ -1699,6 +1700,8 @@ async def async_reconcile_entities(
         telegram = entry.runtime_data.telegram
         if not telegram:
             return
+        if dsmr_version != "5ESOLT" and profile_state.entities_initialized:
+            return
 
         eso_profile = get_eso_profile(telegram) if dsmr_version == "5ESOLT" else None
         profile_changed = False
@@ -1752,16 +1755,10 @@ async def async_reconcile_entities(
                 )
                 profile_state.provisional_unique_ids.clear()
             else:
+                # Keep provisional entities until a complete telegram confirms
+                # the profile; partial telegrams may omit previously seen fields.
                 profile_state.provisional_unique_ids.update(
                     desired_entities.keys() - active_entities.keys()
-                )
-                await async_remove_obsolete_entities(
-                    hass,
-                    entry,
-                    active_entities,
-                    desired_entities,
-                    profile_changed=False,
-                    provisional_unique_ids=profile_state.provisional_unique_ids,
                 )
         else:
             await async_remove_obsolete_entities(
@@ -1773,6 +1770,8 @@ async def async_reconcile_entities(
                 provisional_unique_ids=set(),
             )
         async_add_new_entities(async_add_entities, active_entities, desired_entities)
+        if dsmr_version != "5ESOLT":
+            profile_state.entities_initialized = True
 
 
 async def async_setup_entry(
@@ -2001,15 +2000,9 @@ class DSMREntity(SensorEntity):
             name=device_name,
         )
         self._mbus_id = mbus_id
-        if mbus_id != 0:
-            if serial_id:
-                self._attr_unique_id = f"{device_serial}"
-            else:
-                self._attr_unique_id = f"{device_serial}_{mbus_id}"
-            if entity_description.key.startswith("belgium_gas_"):
-                self._attr_unique_id += f"_{entity_description.key}"
-        else:
-            self._attr_unique_id = f"{device_serial}_{entity_description.key}"
+        self._attr_unique_id = get_entity_unique_id(
+            entity_description, entry, serial_id, mbus_id
+        )
 
     @override
     async def async_added_to_hass(self) -> None:
