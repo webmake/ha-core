@@ -1143,6 +1143,7 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
     ),
     DSMRSensorEntityDescription(
         key="demand_register_reactive_energy_import",
+        device_class=SensorDeviceClass.REACTIVE_POWER,
         translation_key="demand_register_reactive_energy_import",
         obis_reference="ESO_LT_DEMAND_REGISTER_3_REACTIVE_ENERGY_IMPORT",
         dsmr_versions={"5ESOLT"},
@@ -1152,6 +1153,7 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
     ),
     DSMRSensorEntityDescription(
         key="demand_register_reactive_energy_export",
+        device_class=SensorDeviceClass.REACTIVE_POWER,
         translation_key="demand_register_reactive_energy_export",
         obis_reference="ESO_LT_DEMAND_REGISTER_4_REACTIVE_ENERGY_EXPORT",
         dsmr_versions={"5ESOLT"},
@@ -1161,6 +1163,7 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
     ),
     DSMRSensorEntityDescription(
         key="demand_register_apparent_energy_import",
+        device_class=SensorDeviceClass.APPARENT_POWER,
         translation_key="demand_register_apparent_energy_import",
         obis_reference="ESO_LT_DEMAND_REGISTER_5_APPARENT_ENERGY_IMPORT",
         dsmr_versions={"5ESOLT"},
@@ -1170,6 +1173,7 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
     ),
     DSMRSensorEntityDescription(
         key="demand_register_apparent_energy_export",
+        device_class=SensorDeviceClass.APPARENT_POWER,
         translation_key="demand_register_apparent_energy_export",
         obis_reference="ESO_LT_DEMAND_REGISTER_6_APPARENT_ENERGY_EXPORT",
         dsmr_versions={"5ESOLT"},
@@ -1542,13 +1546,16 @@ def create_mbus_entities(
             if (entity := active_entities.get(unique_id)) is not None:
                 yield unique_id, entity
                 continue
-            yield unique_id, DSMREntity(
-                description,
-                entry,
-                telegram,
-                *device_class_and_uom(device, description),  # type: ignore[arg-type]
-                serial_,
-                device.channel_id,
+            yield (
+                unique_id,
+                DSMREntity(
+                    description,
+                    entry,
+                    telegram,
+                    *device_class_and_uom(device, description),  # type: ignore[arg-type]
+                    serial_,
+                    device.channel_id,
+                ),
             )
 
 
@@ -1575,7 +1582,7 @@ class ESOProfileState:
     last_profile: str | None = None
     checked: bool = False
     provisional_unique_ids: set[str] = field(default_factory=set)
-    migrated_mbus_device_ids: set[str] = dataclass_field(default_factory=set)
+    migrated_mbus_device_ids: set[str] = field(default_factory=set)
 
 
 def create_desired_entities(

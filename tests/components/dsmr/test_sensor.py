@@ -2232,9 +2232,9 @@ async def test_eso_lt_meter(
         assert state.attributes["unit_of_measurement"] == unit
         assert state.attributes["state_class"] == state_class
 
-    for entity_key, unit in (
-        ("instantaneous_reactive_power_l1_positive", "kvar"),
-        ("instantaneous_apparent_import_power", "kVA"),
+    for entity_key, unit, device_class in (
+        ("instantaneous_reactive_power_l1_positive", "kvar", "reactive_power"),
+        ("instantaneous_apparent_import_power", "kVA", "apparent_power"),
     ):
         entity_id = entity_registry.async_get_entity_id(
             "sensor", "dsmr", f"1234_{entity_key}"
@@ -2242,6 +2242,7 @@ async def test_eso_lt_meter(
         assert entity_id is not None
         state = hass.states.get(entity_id)
         assert state is not None
+        assert state.attributes["device_class"] == device_class
         assert state.attributes["unit_of_measurement"] == unit
         assert state.attributes["state_class"] == "measurement"
 
@@ -2526,6 +2527,53 @@ def test_eso_lt_sensor_descriptions_cover_parser_catalog() -> None:
     assert (
         parser_objects - {"EQUIPMENT_IDENTIFIER", "TEXT_MESSAGE"}
     ) <= described_objects
+
+
+def test_eso_lt_reactive_and_apparent_sensor_device_classes() -> None:
+    """Test reactive and apparent ESO sensors have matching device classes."""
+    descriptions = {description.key: description for description in SENSORS}
+
+    for key in (
+        "current_reactive_imported",
+        "current_reactive_exported",
+        "instantaneous_reactive_power_l1_positive",
+        "instantaneous_reactive_power_l2_positive",
+        "instantaneous_reactive_power_l3_positive",
+        "instantaneous_reactive_power_l1_negative",
+        "instantaneous_reactive_power_l2_negative",
+        "instantaneous_reactive_power_l3_negative",
+        "demand_register_reactive_energy_import",
+        "demand_register_reactive_energy_export",
+    ):
+        assert descriptions[key].device_class is SensorDeviceClass.REACTIVE_POWER
+
+    for key in (
+        "instantaneous_apparent_import_power",
+        "instantaneous_apparent_import_power_l1",
+        "instantaneous_apparent_import_power_l2",
+        "instantaneous_apparent_import_power_l3",
+        "instantaneous_apparent_export_power",
+        "instantaneous_apparent_export_power_l1",
+        "instantaneous_apparent_export_power_l2",
+        "instantaneous_apparent_export_power_l3",
+        "demand_register_apparent_energy_import",
+        "demand_register_apparent_energy_export",
+    ):
+        assert descriptions[key].device_class is SensorDeviceClass.APPARENT_POWER
+
+    for key in (
+        "electricity_reactive_imported_total",
+        "electricity_reactive_imported_tariff_1",
+        "electricity_reactive_imported_tariff_2",
+        "electricity_reactive_imported_tariff_3",
+        "electricity_reactive_imported_tariff_4",
+        "electricity_reactive_exported_total",
+        "electricity_reactive_exported_tariff_1",
+        "electricity_reactive_exported_tariff_2",
+        "electricity_reactive_exported_tariff_3",
+        "electricity_reactive_exported_tariff_4",
+    ):
+        assert descriptions[key].device_class is SensorDeviceClass.REACTIVE_ENERGY
 
 
 @pytest.mark.parametrize(
