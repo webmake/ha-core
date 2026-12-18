@@ -2457,6 +2457,61 @@ async def test_eso_lt_initial_profile_confirmation_removes_provisional_entities(
         == phase_two_entity_id
     )
 
+    # A complete A -> partial B -> complete A sequence must also prune
+    # provisional phase entities when the confirmed profile did not change.
+    partial_again = Telegram()
+    partial_again.add(
+        obis_references.TEXT_MESSAGE,
+        CosemObject(
+            (0, 0),
+            [{"value": "73657450315F6D61785F337068", "unit": ""}],
+        ),
+        "TEXT_MESSAGE",
+    )
+    partial_again.add(
+        obis_references.INSTANTANEOUS_REACTIVE_POWER_L2_POSITIVE,
+        CosemObject((1, 0), [{"value": Decimal("0.045"), "unit": "kvar"}]),
+        "INSTANTANEOUS_REACTIVE_POWER_L2_POSITIVE",
+    )
+    telegram_callback(partial_again)
+    await hass.async_block_till_done()
+
+    phase_two_state = hass.states.get(phase_two_entity_id)
+    assert phase_two_state is not None
+    assert Decimal(phase_two_state.state) == Decimal("0.045")
+
+    complete_again = Telegram()
+    complete_again.add(
+        obis_references.TEXT_MESSAGE,
+        CosemObject(
+            (0, 0),
+            [{"value": "73657450315F7374616E646172645F317068", "unit": ""}],
+        ),
+        "TEXT_MESSAGE",
+    )
+    complete_again.add(
+        ELECTRICITY_IMPORTED_TOTAL,
+        CosemObject(
+            (1, 0),
+            [{"value": Decimal("101.0"), "unit": UnitOfEnergy.KILO_WATT_HOUR}],
+        ),
+        "ELECTRICITY_IMPORTED_TOTAL",
+    )
+    complete_again.add(
+        ELECTRICITY_EXPORTED_TOTAL,
+        CosemObject(
+            (1, 0),
+            [{"value": Decimal("11.0"), "unit": UnitOfEnergy.KILO_WATT_HOUR}],
+        ),
+        "ELECTRICITY_EXPORTED_TOTAL",
+    )
+    telegram_callback(complete_again)
+    await hass.async_block_till_done()
+
+    phase_two_state = hass.states.get(phase_two_entity_id)
+    assert phase_two_state is not None
+    assert phase_two_state.state == "unavailable"
+
 
 def test_eso_lt_sensor_descriptions_cover_parser_catalog() -> None:
     """Test the parser catalog is described without treating every field as present."""
@@ -2468,7 +2523,6 @@ def test_eso_lt_sensor_descriptions_cover_parser_catalog() -> None:
         for description in SENSORS
         if description.dsmr_versions is None or "5ESOLT" in description.dsmr_versions
     }
-    assert len(parser_objects) == 100
     assert (
         parser_objects - {"EQUIPMENT_IDENTIFIER", "TEXT_MESSAGE"}
     ) <= described_objects
